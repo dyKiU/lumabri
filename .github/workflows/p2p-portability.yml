@@ -1,0 +1,61 @@
+name: P2P portability
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: p2p-portability-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - macos-latest
+
+    steps:
+      - name: Check out Lumabri
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out verified Colibri source
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: JustVugg/colibri
+          ref: 4ef9a9920dd4290b4ac26f74e73913fd18379bc9
+          path: colibri
+          persist-credentials: false
+
+      - name: Verify the missing-libomp diagnostic
+        if: runner.os == 'macOS'
+        run: |
+          if output=$(make p2p-openmp-check P2P_OMPDIR="$RUNNER_TEMP/missing" 2>&1); then
+            echo "p2p-openmp-check unexpectedly succeeded"
+            exit 1
+          fi
+          echo "$output"
+          grep -F "Homebrew libomp is required: brew install libomp" <<<"$output"
+
+      - name: Install OpenMP
+        if: runner.os == 'macOS'
+        run: brew install libomp
+
+      - name: Build GLM expert node and chatter
+        run: make expert_node_glm colibri_p2p ENGINE="$GITHUB_WORKSPACE/colibri/c"
+
+      - name: Verify the macOS SHA-256 fallback
+        if: runner.os == 'macOS'
+        run: |
+          make clean
+          make SHA256='shasum -a 256' expert_node_glm colibri_p2p \
+            ENGINE="$GITHUB_WORKSPACE/colibri/c"
